@@ -13,7 +13,7 @@ jobs:
           python-version: '3.12'
       - name: Detector / conversion / pose unit tests
         run: |
-          pip install pytest numpy opencv-python-headless
+          pip install pytest numpy "opencv-python-headless<5"
           python -m pytest -v src/mec356_vision/test
   ros:
     runs-on: ubuntu-24.04

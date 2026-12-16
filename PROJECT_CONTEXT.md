@@ -42,16 +42,17 @@ Submission: link to a GitHub repository (same pattern as Lab 3:
 - Commits are authored only by Osama (no co-author or trailer lines). The generated media files carry embedded Content Credentials metadata; Osama chose to publish them as is.
 
 ## Status
-- Done and verified in a RoboStack ROS 2 Jazzy environment: `colcon build`, `colcon test`
-  (22 tests: 21 pytest + wrapper), `detection_check.py` (all topics ~30 Hz, 2–3 boxes per
-  frame), rqt_image_view + RViz2 renders under Xvfb, face mode via file and via the MJPEG
-  stream helper.
-- Not yet done: GitHub repository creation and push (needs Osama's OK and his signed-in
-  `gh` on Windows, as for Lab 3); CI runs on GitHub after the push.
+- Published: https://github.com/Oselazab/MEC356-Lab4-Project (public, `main`). Commits authored
+  only by Osama. `rendered-demo` branch is published by the render workflow.
+- Verified in a RoboStack ROS 2 Jazzy environment and in CI (`ros:jazzy-ros-base`):
+  `colcon build`, `colcon test`, `detection_check.py` (all topics ~30 Hz, 2–3 boxes per frame),
+  rqt_image_view + RViz2 renders, face mode via file and via the MJPEG stream helper.
+- CI pin: the plain-Python unit-test job pins `opencv-python-headless<5`, because OpenCV 5.x
+  pip wheels have no `cv2.CascadeClassifier` (Ubuntu 24.04 ships OpenCV 4.6).
 - Not tested here: a physical webcam (no camera in the cloud sandbox) — test with
   `mode:=face source:=0` on native Ubuntu or the Windows stream helper in WSL.
 
 ## Next steps
-1. Create `Oselazab/MEC356-Lab4-Project` (public) and push `main`; check both workflows go green.
+1. Confirm both workflows are green after the CI pin commit.
 2. Optionally add a webcam face screenshot to `docs/demo/` and the Results table.
-3. Submit the repository URL through the course form.
+3. Submit https://github.com/Oselazab/MEC356-Lab4-Project through the course form.
