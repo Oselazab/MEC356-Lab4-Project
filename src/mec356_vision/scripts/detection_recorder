@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""MEC356 Lab 4: save the detection output for the report.
+
+Subscribe : /image_with_detection (sensor_msgs/Image)
+            /raw_detection        (mec356_vision/BBoxArray)
+
+Writes into output_dir:
+  detections.csv        one row per box: stamp, frame, index, x, y, w, h, pose
+  detection.mp4         the annotated stream (record_video:=true)
+  frame_NNNN.png        a snapshot every snapshot_every frames (max_snapshots)
+
+Stops by itself after duration_s seconds (0 = run until Ctrl+C).
+"""
+import csv
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import cv2  # noqa: E402
+import rclpy  # noqa: E402
+from rclpy.executors import ExternalShutdownException  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from sensor_msgs.msg import Image  # noqa: E402
+
+from mec356_vision.msg import BBoxArray  # noqa: E402
+from vision_core import image_fields_to_bgr  # noqa: E402
+
+
+class Recorder(Node):
+    def __init__(self):
+        super().__init__('detection_recorder')
+        self.declare_parameter('output_dir', 'lab4_output')
+        self.declare_parameter('record_video', True)
+        self.declare_parameter('video_fps', 30.0)
+        self.declare_parameter('snapshot_every', 90)
+        self.declare_parameter('max_snapshots', 4)
+        self.declare_parameter('duration_s', 0.0)
+        self.out = Path(self.get_parameter('output_dir').value).expanduser()
+        self.out.mkdir(parents=True, exist_ok=True)
+        self.record_video = bool(self.get_parameter('record_video').value)
+        self.video_fps = float(self.get_parameter('video_fps').value)
+        self.snapshot_every = int(self.get_parameter('snapshot_every').value)
+        self.max_snapshots = int(self.get_parameter('max_snapshots').value)
+        self.duration = float(self.get_parameter('duration_s').value)
+        self.csv_file = open(self.out / 'detections.csv', 'w', newline='')
+        self.csv = csv.writer(self.csv_file)
+        self.csv.writerow(['stamp', 'box_index', 'x', 'y', 'w', 'h',
+                           'pose_x', 'pose_y', 'pose_z', 'qz', 'qw'])
+        self.writer = None
+        self.frames = 0
+        self.snapshots = 0
+        self.det_msgs = 0
+        self.start = time.monotonic()
+        self.create_subscription(Image, '/image_with_detection', self.on_image, 10)
+        self.create_subscription(BBoxArray, '/raw_detection', self.on_det, 10)
+        self.create_timer(0.5, self.check_done)
+        self.done = False
+        self.get_logger().info(f'Recording into {self.out}')
+
+    def on_det(self, msg: BBoxArray):
+        self.det_msgs += 1
+        stamp = f'{msg.header.stamp.sec}.{msg.header.stamp.nanosec:09d}'
+        for i, b in enumerate(msg.boxes):
+            p, q = b.pose.position, b.pose.orientation
+            self.csv.writerow([stamp, i, f'{b.x:.1f}', f'{b.y:.1f}', f'{b.w:.1f}', f'{b.h:.1f}',
+                               f'{p.x:.4f}', f'{p.y:.4f}', f'{p.z:.4f}', f'{q.z:.4f}', f'{q.w:.4f}'])
+
+    def on_image(self, msg: Image):
+        try:
+            frame = image_fields_to_bgr(msg.encoding, msg.height, msg.width, msg.step, msg.data)
+        except ValueError as exc:
+            self.get_logger().error(str(exc), throttle_duration_sec=5.0)
+            return
+        if self.record_video:
+            if self.writer is None:
+                self.writer = cv2.VideoWriter(str(self.out / 'detection.mp4'),
+                                              cv2.VideoWriter_fourcc(*'mp4v'), self.video_fps,
+                                              (frame.shape[1], frame.shape[0]))
+            self.writer.write(frame)
+        if (self.snapshot_every > 0 and self.snapshots < self.max_snapshots
+                and self.frames % self.snapshot_every == self.snapshot_every // 2):
+            cv2.imwrite(str(self.out / f'frame_{self.frames:04d}.png'), frame)
+            self.snapshots += 1
+        self.frames += 1
+
+    def check_done(self):
+        if self.duration > 0 and time.monotonic() - self.start >= self.duration and not self.done:
+            self.done = True
+            self.get_logger().info(f'Done: {self.frames} annotated frames, '
+                                   f'{self.det_msgs} /raw_detection messages')
+            raise SystemExit
+
+    def close(self):
+        if self.writer is not None:
+            self.writer.release()
+        self.csv_file.close()
+
+
+def main():
+    rclpy.init()
+    node = Recorder()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, SystemExit, ExternalShutdownException):
+        pass
+    finally:
+        node.close()
+        node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

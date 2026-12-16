@@ -1,0 +1,52 @@
+name: Lab 4 rendered demo
+on: [push, workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    container: ros:jazzy-ros-base
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install dependencies and build
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y python3-colcon-common-extensions python3-rosdep xvfb xauth x11-utils libgl1-mesa-dri ffmpeg xdotool imagemagick
+          test -f /etc/ros/rosdep/sources.list.d/20-default.list || rosdep init
+          rosdep update --rosdistro jazzy
+          rosdep install --from-paths src --ignore-src -y --rosdistro jazzy
+          colcon build --event-handlers console_direct+
+      - name: Render rqt_image_view and RViz2 while the nodes run
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          source install/setup.bash
+          xvfb-run -a -s "-screen 0 1600x700x24" python3 tools/ci/detection_check.py --record --seconds 12
+      - name: Make the GIF
+        run: |
+          ffmpeg -loglevel error -y -i demo/rqt-rviz-demo.mp4 -t 8 \
+            -vf "fps=6,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=bayer" \
+            demo/rqt-rviz-demo.gif
+          ls -la demo demo/frames
+      - name: Publish the renders to the rendered-demo branch
+        if: github.ref == 'refs/heads/main'
+        run: |
+          apt-get install -y git >/dev/null
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          mkdir /tmp/pub && cp -r demo/* /tmp/pub/ && cd /tmp/pub
+          git init -q -b rendered-demo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A && git commit -q -m "Rendered demo from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" rendered-demo
+      - name: Upload rendered demo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MEC356-Lab4-rendered-demo
+          path: demo/
+          if-no-files-found: error

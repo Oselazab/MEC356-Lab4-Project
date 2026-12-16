@@ -1,0 +1,67 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 0.1
+      Plane Cell Count: 20
+      Reference Frame: world
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Marker Scale: 0.3
+      Show Names: true
+    - Class: rviz_default_plugins/Image
+      Name: Detections (/image_with_detection)
+      Enabled: true
+      Topic:
+        Value: /image_with_detection
+        Reliability Policy: Best Effort
+        Depth: 1
+        History Policy: Keep Last
+        Durability Policy: Volatile
+      Normalize Range: true
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Detected objects (pose bonus)
+      Enabled: true
+      Topic:
+        Value: /detection_markers
+        Reliability Policy: Reliable
+        Depth: 10
+        History Policy: Keep Last
+        Durability Policy: Volatile
+    - Class: rviz_default_plugins/PoseArray
+      Name: Detection poses
+      Enabled: true
+      Topic:
+        Value: /detection_poses
+        Reliability Policy: Reliable
+        Depth: 10
+        History Policy: Keep Last
+        Durability Policy: Volatile
+      Shape: Axes
+      Axes Length: 0.08
+      Axes Radius: 0.008
+  Global Options:
+    Fixed Frame: world
+    Background Color: 48; 48; 48
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 2.2
+      Focal Point: {X: 0.5, Y: 0, Z: 0.4}
+      Pitch: 0.45
+      Yaw: 2.6
+      Target Frame: <Fixed Frame>
+Window Geometry:
+  Width: 1400
+  Height: 820
+  Displays:
+    collapsed: false

@@ -1,0 +1,6 @@
+* text=auto
+*.py text eol=lf
+src/mec356_vision/scripts/* text eol=lf
+*.mp4 binary
+*.png binary
+*.gif binary

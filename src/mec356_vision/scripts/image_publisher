@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""MEC356 Lab 4: image publisher node.
+
+Reads frames from a video file, a camera index or a stream URL with OpenCV
+and publishes them.
+
+Publish : /image_raw    (sensor_msgs/Image, bgr8)
+          /camera_info  (sensor_msgs/CameraInfo, pinhole model from hfov_deg)
+
+Parameters
+  source     video file path, camera index ("0"), or URL (http/rtsp).
+             Empty = the demo video shipped with this package.
+  fps        publish rate; 0 = the video's own rate (30 if unknown)
+  loop       restart a video file at its end (true) or stop publishing (false)
+  width, height  resize frames before publishing; 0 = keep native size
+  frame_id   header.frame_id of every image (camera optical frame)
+  hfov_deg   horizontal field of view used for /camera_info
+
+A camera or stream that drops out is reopened every reconnect_s seconds, so
+unplugging the webcam does not kill the node.
+"""
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import cv2  # noqa: E402
+import rclpy  # noqa: E402
+from rclpy.executors import ExternalShutdownException  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from sensor_msgs.msg import CameraInfo, Image  # noqa: E402
+
+from vision_core import CameraModel, bgr_to_image_fields, parse_source  # noqa: E402
+
+
+def default_video() -> str:
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return str(Path(get_package_share_directory('mec356_vision')) / 'media' / 'boxes_demo.mp4')
+    except Exception:  # running from the source tree
+        return str(Path(__file__).resolve().parent.parent / 'media' / 'boxes_demo.mp4')
+
+
+class ImagePublisher(Node):
+    def __init__(self):
+        super().__init__('image_publisher')
+        self.declare_parameter('source', '')
+        self.declare_parameter('fps', 0.0)
+        self.declare_parameter('loop', True)
+        self.declare_parameter('width', 0)
+        self.declare_parameter('height', 0)
+        self.declare_parameter('frame_id', 'camera_optical_frame')
+        self.declare_parameter('hfov_deg', 60.0)
+        self.declare_parameter('reconnect_s', 1.0)
+
+        src = self.get_parameter('source').value or default_video()
+        self.source = parse_source(src)
+        self.is_file = isinstance(self.source, str) and Path(self.source).is_file()
+        if isinstance(self.source, str) and '://' not in self.source and not self.is_file:
+            raise FileNotFoundError(f'video file not found: {self.source}')
+        self.loop = bool(self.get_parameter('loop').value)
+        self.size = (int(self.get_parameter('width').value),
+                     int(self.get_parameter('height').value))
+        self.frame_id = self.get_parameter('frame_id').value
+        self.hfov = float(self.get_parameter('hfov_deg').value)
+        self.reconnect_s = float(self.get_parameter('reconnect_s').value)
+
+        self.image_pub = self.create_publisher(Image, '/image_raw', 10)
+        self.info_pub = self.create_publisher(CameraInfo, '/camera_info', 10)
+        self.cap = None
+        self.last_open_try = 0.0
+        self.frames = 0
+        self.finished = False
+        self.open()
+
+        fps = float(self.get_parameter('fps').value)
+        if fps <= 0:
+            fps = self.cap.get(cv2.CAP_PROP_FPS) if self.cap is not None else 0.0
+            fps = fps if 1.0 <= fps <= 120.0 else 30.0
+        self.fps = fps
+        self.timer = self.create_timer(1.0 / fps, self.tick)
+        self.get_logger().info(f'Publishing {src} on /image_raw at {fps:.1f} Hz '
+                               f'(frame_id {self.frame_id}, loop={self.loop})')
+
+    def open(self):
+        self.last_open_try = time.monotonic()
+        cap = cv2.VideoCapture(self.source)
+        if not cap.isOpened():
+            cap.release()
+            self.cap = None
+            self.get_logger().warn(f'cannot open {self.source!r}; retrying every '
+                                   f'{self.reconnect_s:.1f} s', throttle_duration_sec=5.0)
+            return
+        self.cap = cap
+
+    def tick(self):
+        if self.finished:
+            return
+        if self.cap is None:
+            if time.monotonic() - self.last_open_try >= self.reconnect_s:
+                self.open()
+            return
+        ok, frame = self.cap.read()
+        if not ok or frame is None:
+            if self.is_file and self.loop and self.frames > 0:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                ok, frame = self.cap.read()
+            if not ok or frame is None:
+                if self.is_file and not self.loop:
+                    self.get_logger().info(f'end of video after {self.frames} frames')
+                    self.finished = True
+                    return
+                self.get_logger().warn('frame grab failed; reopening source',
+                                       throttle_duration_sec=5.0)
+                self.cap.release()
+                self.cap = None
+                return
+        if self.size[0] > 0 and self.size[1] > 0:
+            frame = cv2.resize(frame, self.size, interpolation=cv2.INTER_AREA)
+        if frame.ndim == 2:
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        self.publish(frame)
+
+    def publish(self, frame):
+        stamp = self.get_clock().now().to_msg()
+        msg = Image(**bgr_to_image_fields(frame))
+        msg.header.stamp = stamp
+        msg.header.frame_id = self.frame_id
+        h, w = frame.shape[:2]
+        cam = CameraModel.from_fov(w, h, self.hfov)
+        info = CameraInfo()
+        info.header = msg.header
+        info.width, info.height = w, h
+        info.distortion_model = 'plumb_bob'
+        info.d = [0.0] * 5
+        info.k = cam.k()
+        info.r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        info.p = [cam.fx, 0.0, cam.cx, 0.0, 0.0, cam.fy, cam.cy, 0.0, 0.0, 0.0, 1.0, 0.0]
+        self.image_pub.publish(msg)
+        self.info_pub.publish(info)
+        self.frames += 1
+
+    def destroy_node(self):
+        if self.cap is not None:
+            self.cap.release()
+        super().destroy_node()
+
+
+def main():
+    rclpy.init()
+    node = None
+    try:
+        node = ImagePublisher()
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    except FileNotFoundError as exc:
+        print(f'image_publisher: {exc}', file=sys.stderr)
+        sys.exit(1)
+    finally:
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
